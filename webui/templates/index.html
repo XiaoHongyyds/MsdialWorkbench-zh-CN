@@ -3,55 +3,64 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MS-DIAL &amp; MS-FINDER CLI 命令工作台</title>
+  <title>MS-DIAL &amp; MS-FINDER 命令控制台</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <div class="layout">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-mark">MS</span>
+      <span class="brand-title">MS-DIAL / MS-FINDER CLI 控制台</span>
+    </div>
+    <div class="topbar-meta">
+      <span>本地网页端 · 1:1 命令行转换器</span>
+      <span class="topbar-sep">|</span>
+      <span id="topbarEnv">正在检测环境…</span>
+    </div>
+  </header>
+
+  <div class="shell">
     <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-title">MS 命令工作台</div>
-        <div class="brand-sub">操作 → 等效 CLI 命令</div>
-      </div>
-
       <nav class="nav">
-        <div class="nav-group">环境</div>
-        <button class="nav-item active" data-cmd="overview">环境与路径配置</button>
+        <div class="nav-group">00 / 系统</div>
+        <button class="nav-item active" data-cmd="overview">环境与磁盘概览</button>
 
-        <div class="nav-group">MS-DIAL 5 核心处理</div>
-        <button class="nav-item" data-cmd="lcms">LC-MS (lcms)</button>
-        <button class="nav-item" data-cmd="gcms">GC-MS (gcms)</button>
-        <button class="nav-item" data-cmd="lcimms">LC-IM-MS (lcimms)</button>
-        <button class="nav-item" data-cmd="imms">IM-MS (imms)</button>
-        <button class="nav-item" data-cmd="dims">DI-MS (dims)</button>
+        <div class="nav-group">01 / MS-DIAL 5 核心</div>
+        <button class="nav-item" data-cmd="lcms">LC-MS <span class="nav-code">lcms</span></button>
+        <button class="nav-item" data-cmd="gcms">GC-MS <span class="nav-code">gcms</span></button>
+        <button class="nav-item" data-cmd="lcimms">LC-IM-MS <span class="nav-code">lcimms</span></button>
+        <button class="nav-item" data-cmd="imms">IM-MS <span class="nav-code">imms</span></button>
+        <button class="nav-item" data-cmd="dims">DI-MS <span class="nav-code">dims</span></button>
 
-        <div class="nav-group">MS-DIAL 5 扩展工具</div>
-        <button class="nav-item" data-cmd="msn">分子网络 (msn)</button>
-        <button class="nav-item" data-cmd="normalize">内标归一化 (normalize)</button>
-        <button class="nav-item" data-cmd="eic_raw">EIC 提取 - 原始数据</button>
-        <button class="nav-item" data-cmd="eic_project">EIC 提取 - 项目文件</button>
-        <button class="nav-item" data-cmd="rtcorrection">保留时间校正 (rtcorrection)</button>
-        <button class="nav-item" data-cmd="imagegen">成像输出 (imagegen)</button>
+        <div class="nav-group">02 / MS-DIAL 5 工具</div>
+        <button class="nav-item" data-cmd="msn">分子网络 <span class="nav-code">msn</span></button>
+        <button class="nav-item" data-cmd="normalize">内标归一化 <span class="nav-code">normalize</span></button>
+        <button class="nav-item" data-cmd="eic_raw">EIC 原始数据 <span class="nav-code">eic raw</span></button>
+        <button class="nav-item" data-cmd="eic_project">EIC 项目导出 <span class="nav-code">eic project</span></button>
+        <button class="nav-item" data-cmd="rtcorrection">保留时间校正 <span class="nav-code">rtcorr</span></button>
+        <button class="nav-item" data-cmd="imagegen">成像输出 <span class="nav-code">imagegen</span></button>
 
-        <div class="nav-group">MS-FINDER</div>
-        <button class="nav-item" data-cmd="mf_predict">分子式与结构预测 (predict)</button>
-        <button class="nav-item" data-cmd="mf_mssearch">质谱库检索 (mssearch)</button>
-        <button class="nav-item" data-cmd="mf_annotate">碎片注释 (annotate)</button>
-        <button class="nav-item" data-cmd="mf_generate">SMILES 生成碎片 (generate)</button>
+        <div class="nav-group">03 / MS-FINDER</div>
+        <button class="nav-item" data-cmd="mf_predict">分子式与结构 <span class="nav-code">predict</span></button>
+        <button class="nav-item" data-cmd="mf_mssearch">质谱库检索 <span class="nav-code">mssearch</span></button>
+        <button class="nav-item" data-cmd="mf_annotate">碎片注释 <span class="nav-code">annotate</span></button>
+        <button class="nav-item" data-cmd="mf_generate">SMILES 碎片 <span class="nav-code">generate</span></button>
       </nav>
     </aside>
 
     <main class="main">
-      <!-- Persistent Command Preview & Action Bar -->
+      <!-- Persistent Command Strip (Carbon / Swiss sharp bar) -->
       <section class="cmd-bar" id="cmdBar" hidden>
-        <div class="cmd-bar-header">
-          <span class="badge">等效 CLI 命令</span>
-          <span class="cmd-hint">你在下方修改的每个选项都会 1:1 实时转换为此命令</span>
+        <div class="cmd-bar-top">
+          <div class="cmd-label">
+            <span class="tag-accent">CLI</span>
+            <span>当前等效命令（实时生成）</span>
+          </div>
           <div class="cmd-actions">
-            <button class="btn" id="btnCopyCmd">复制命令</button>
-            <button class="btn" id="btnExportSh">导出 .sh 脚本</button>
-            <button class="btn" id="btnValidate" hidden>校验方法 (validate)</button>
-            <button class="btn btn-primary" id="btnRunCmd">立即运行此命令</button>
+            <button class="btn btn-dark" id="btnCopyCmd">复制命令</button>
+            <button class="btn btn-dark" id="btnExportSh">导出 .sh</button>
+            <button class="btn btn-dark" id="btnValidate" hidden>校验方法</button>
+            <button class="btn btn-primary" id="btnRunCmd">运行命令</button>
             <button class="btn btn-danger" id="btnStopCmd" hidden>停止</button>
           </div>
         </div>
@@ -61,44 +70,68 @@
       <!-- Active View -->
       <section id="viewContainer" class="view-container"></section>
 
-      <!-- Built-in Live Terminal -->
+      <!-- Built-in Console Output -->
       <section class="terminal-panel" id="terminalPanel">
         <div class="terminal-header">
           <div class="terminal-title">
-            <span>执行输出终端</span>
-            <span class="status-pill" id="termStatus">空闲</span>
+            <span>STDOUT / STDERR</span>
+            <span class="status-tag" id="termStatus">IDLE</span>
           </div>
           <div class="terminal-actions">
-            <button class="btn btn-sm" id="btnClearTerm">清空</button>
+            <button class="btn btn-dark btn-sm" id="btnClearTerm">清空输出</button>
           </div>
         </div>
-        <pre class="terminal-body" id="termBody">就绪。在左侧选择命令，填好参数后可复制命令、导出脚本，或直接点击「立即运行此命令」。</pre>
+        <pre class="terminal-body" id="termBody">就绪。在左侧选择子命令，编辑参数后可复制命令、导出 .sh 脚本或直接运行。</pre>
       </section>
     </main>
   </div>
 
-  <!-- Local File/Folder Picker Modal -->
+  <!-- Local Disk / NAS / File Picker Modal (2-pane Explorer layout, 0px corners) -->
   <div class="modal-backdrop" id="fsModal" hidden>
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fsModalTitle">
       <div class="modal-header">
-        <strong id="fsModalTitle">选择路径</strong>
-        <button class="btn btn-sm" id="fsClose">关闭</button>
+        <div class="modal-title-wrap">
+          <strong id="fsModalTitle">选择路径</strong>
+          <span class="modal-mode-tag" id="fsModeTag">FILE / DIR</span>
+        </div>
+        <button class="btn btn-sm" id="fsClose" type="button">关闭 [ESC]</button>
       </div>
-      <div class="modal-toolbar">
-        <div class="quick-paths" id="fsQuickPaths"></div>
-        <div class="path-bar">
-          <button class="btn btn-sm" id="fsUp">上一级</button>
-          <input type="text" id="fsCurrentPath" class="input" />
-          <button class="btn btn-sm" id="fsGo">前往</button>
-          <button class="btn btn-sm" id="fsMkdir">新建目录</button>
+
+      <div class="modal-pathbar">
+        <button class="btn btn-sm" id="fsUp" type="button">↑ 上一级</button>
+        <input type="text" id="fsCurrentPath" class="input mono" placeholder="输入绝对路径后按回车或点前往" />
+        <button class="btn btn-sm" id="fsGo" type="button">前往</button>
+        <button class="btn btn-sm" id="fsRefresh" type="button">刷新</button>
+        <button class="btn btn-sm" id="fsMkdir" type="button">新建目录</button>
+      </div>
+
+      <div class="modal-inline-mkdir" id="fsMkdirBar" hidden>
+        <span>新目录名：</span>
+        <input type="text" id="fsMkdirName" class="input mono" placeholder="例如 raw_mzml_pos" />
+        <button class="btn btn-primary btn-sm" id="fsMkdirConfirm" type="button">创建</button>
+        <button class="btn btn-sm" id="fsMkdirCancel" type="button">取消</button>
+      </div>
+
+      <div class="modal-split">
+        <aside class="modal-sidebar" id="fsSidebar"></aside>
+        <div class="modal-list-wrap">
+          <div class="fs-table-head">
+            <span>类型</span>
+            <span>名称</span>
+            <span class="right">大小</span>
+          </div>
+          <div class="modal-body" id="fsList"></div>
         </div>
       </div>
-      <div class="modal-body" id="fsList"></div>
+
       <div class="modal-footer">
-        <span class="muted" id="fsHint">点击文件夹进入，选择目标后点击确认</span>
-        <div>
-          <button class="btn" id="fsCancel">取消</button>
-          <button class="btn btn-primary" id="fsSelectCurrent">使用当前路径</button>
+        <div class="fs-selected-wrap">
+          <span class="muted">当前目标：</span>
+          <code id="fsSelectedText" class="mono">-</code>
+        </div>
+        <div class="modal-footer-actions">
+          <button class="btn" id="fsCancel" type="button">取消</button>
+          <button class="btn btn-primary" id="fsConfirm" type="button">确认选择</button>
         </div>
       </div>
     </div>

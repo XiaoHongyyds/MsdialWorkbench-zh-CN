@@ -1,23 +1,14 @@
-/* Lightweight Web-to-CLI Command Workbench for MS-DIAL 5 & MS-FINDER */
+/* MS-DIAL 5 & MS-FINDER Lightweight Web-to-CLI Console */
 
 const state = {
   activeCmd: "overview",
   config: null,
   activeJobId: null,
   evtSource: null,
-  msdialParamMode: "form", // form | raw
-  msfinderParamMode: "form", // form | raw
-  msdialMethod: {
-    path: "",
-    ionmode: "Positive",
-    raw: "",
-    parsed: null,
-  },
-  msfinderIni: {
-    path: "",
-    raw: "",
-    parsed: null,
-  },
+  msdialParamMode: "form",
+  msfinderParamMode: "form",
+  msdialMethod: { path: "", ionmode: "Positive", raw: "", parsed: null },
+  msfinderIni: { path: "", raw: "", parsed: null },
   forms: {
     lcms: { input: "", output: "", method: "", acquisitiontype: "DDA", project: true, target: "" },
     gcms: { input: "", output: "", method: "", project: true },
@@ -39,13 +30,13 @@ const state = {
 
 const CMD_DEFS = {
   lcms: {
-    tool: "msdial", title: "LC-MS 数据处理 (lcms)", desc: "对液质原始数据文件夹或 analysis-files CSV 执行峰检测、解卷积、注释与峰对齐。",
+    tool: "msdial", title: "LC-MS 数据处理 (lcms)", desc: "对液质原始数据目录或 analysis-files CSV 执行峰检测、解卷积、注释与峰对齐。",
     hasMethod: true, methodMode: "lcms",
     fields: [
       { key: "input", label: "输入目录或 CSV 文件 (-i)", type: "any", required: true, hint: "含 mzML/ABF/CDF 的目录，或含 acquisition_type 列的 CSV" },
       { key: "output", label: "输出目录 (-o)", type: "dir", required: true, hint: "建议纯英文路径" },
       { key: "method", label: "方法文件 (-m)", type: "file", required: true, hint: "method.txt 或 .mdparameter，可在下方编辑并保存" },
-      { key: "acquisitiontype", label: "采集模式 (--acquisitiontype)", type: "select", options: ["", "DDA", "SWATH", "AIF"], hint: "输入为文件夹时必选；输入为 CSV 时留空" },
+      { key: "acquisitiontype", label: "采集模式 (--acquisitiontype)", type: "select", options: ["", "DDA", "SWATH", "AIF"], hint: "输入为目录时必选；输入为 CSV 时留空" },
       { key: "target", label: "靶向 m/z (-t，可选)", type: "text", hint: "仅检测单个 m/z 时填写" },
       { key: "project", label: "生成 .mdproject 项目文件 (-p)", type: "bool" },
     ],
@@ -261,9 +252,7 @@ function buildCommandArgs(cmd) {
     args.push("eic", "raw");
     pushOpt("-i", f.input);
     pushOpt("-o", f.output);
-    if (f.target && f.target.trim()) {
-      args.push("-target", ...f.target.trim().split(/\s+/));
-    }
+    if (f.target && f.target.trim()) args.push("-target", ...f.target.trim().split(/\s+/));
     pushOpt("--acquisitiontype", f.acquisitiontype);
   } else if (cmd === "eic_project") {
     args.push("eic", "project");
@@ -321,11 +310,18 @@ function toast(msg) {
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.hidden = true; }, 2600);
+  toast._t = setTimeout(() => { el.hidden = true; }, 2800);
 }
 
 function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function updateTopbarEnv() {
+  const c = state.config || {};
+  const el = document.getElementById("topbarEnv");
+  if (!el) return;
+  el.textContent = `MSDIALCUI: ${c.msdial_ok ? "OK" : "ERR"} · MsfinderConsoleApp: ${c.msfinder_ok ? "OK" : "ERR"}`;
 }
 
 function updateCmdBar() {
@@ -350,26 +346,74 @@ async function apiJson(url, opts = {}) {
   return data;
 }
 
+async function copyTextSafe(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+  // Fallback for HTTP SSH-forwarded origins (e.g. http://127.0.0.1:8765 over remote tunnel)
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(ta);
+  return ok;
+}
+
 // ---------------------------------------------------------------------------
-// Views
+// Overview View
 // ---------------------------------------------------------------------------
 
 function renderOverview() {
   const c = state.config || {};
-  const html = `
+  const mounts = c.quick_paths || [];
+  const unmounted = c.unmounted_partitions || [];
+
+  const mountRows = mounts.map((m) => `
+    <tr>
+      <td class="mono">${escapeHtml(m.kind.toUpperCase())}</td>
+      <td>${escapeHtml(m.label)}</td>
+      <td class="mono">${escapeHtml(m.path)}</td>
+      <td class="mono">${escapeHtml(m.fstype || "-")}</td>
+      <td class="mono">${escapeHtml(m.size || "-")}</td>
+    </tr>
+  `).join("");
+
+  const unmountedBlock = unmounted.length ? `
+    <div style="margin-top:16px">
+      <h3>检测到未挂载的本地分区（只读提示）</h3>
+      <table class="data-table">
+        <thead><tr><th>设备</th><th>卷标</th><th>容量</th><th>文件系统</th></tr></thead>
+        <tbody>
+          ${unmounted.map((u) => `<tr><td class="mono">${escapeHtml(u.name)}</td><td>${escapeHtml(u.label)}</td><td class="mono">${escapeHtml(u.size)}</td><td class="mono">${escapeHtml(u.fstype)}</td></tr>`).join("")}
+        </tbody>
+      </table>
+      <div class="hint" style="margin-top:6px">如需访问以上分区，请在系统文件管理器中点击挂载（或命令行 mount），然后点击「刷新环境与磁盘」。</div>
+    </div>
+  ` : "";
+
+  document.getElementById("viewContainer").innerHTML = `
     <div class="card">
-      <h2>环境与 CLI 可执行文件路径</h2>
-      <p class="card-desc">本工作台是一个轻量级“操作 → CLI 命令”转换器：可视化编辑参数与路径后，自动生成等效的 <code>MSDIALCUI</code> / <code>MsfinderConsoleApp</code> 命令，支持一键复制、导出 <code>.sh</code> 脚本或直接在本机执行。</p>
+      <div class="card-header-line">
+        <h2>环境与磁盘概览</h2>
+        <button class="btn btn-sm" id="btnRefreshEnv">刷新环境与磁盘</button>
+      </div>
+      <p class="card-desc">本界面将表单操作 1:1 转换为等效的 <code>MSDIALCUI</code> / <code>MsfinderConsoleApp</code> 命令。可一键复制命令、导出 <code>.sh</code> 脚本，或直接下发到本机执行。</p>
+
       <div class="status-grid">
         <div class="status-card">
-          <div><strong>MS-DIAL 5 命令行版 (MSDIALCUI)</strong></div>
-          <div class="${c.msdial_ok ? "status-ok" : "status-err"}">${c.msdial_ok ? "● 可用" : "● 未找到或不可执行"}</div>
-          <div class="muted" style="margin-top:4px">${escapeHtml(c.msdial_version || "")}</div>
+          <div><strong>MS-DIAL 5 CLI (MSDIALCUI)</strong></div>
+          <div class="${c.msdial_ok ? "status-ok" : "status-err"}">${c.msdial_ok ? "[OK] 可执行" : "[ERROR] 未找到或不可执行"}</div>
+          <div class="muted mono" style="margin-top:4px">${escapeHtml(c.msdial_version || "")}</div>
         </div>
         <div class="status-card">
-          <div><strong>MS-FINDER 命令行版 (MsfinderConsoleApp)</strong></div>
-          <div class="${c.msfinder_ok ? "status-ok" : "status-err"}">${c.msfinder_ok ? "● 可用" : "● 未找到或不可执行"}</div>
-          <div class="muted" style="margin-top:4px">Resources 数据库文件：${c.msfinder_db_count || 0} 个</div>
+          <div><strong>MS-FINDER CLI (MsfinderConsoleApp)</strong></div>
+          <div class="${c.msfinder_ok ? "status-ok" : "status-err"}">${c.msfinder_ok ? "[OK] 可执行" : "[ERROR] 未找到或不可执行"}</div>
+          <div class="muted mono" style="margin-top:4px">Resources 数据库文件: ${c.msfinder_db_count || 0} 个</div>
         </div>
       </div>
 
@@ -377,30 +421,47 @@ function renderOverview() {
         <div class="form-row full">
           <label>MSDIALCUI 路径</label>
           <div class="input-group">
-            <input class="input" id="cfgMsdial" value="${escapeHtml(c.msdial_bin || "")}">
-            <button class="btn" id="btnBrowseMsdial">浏览</button>
+            <input class="input mono" id="cfgMsdial" value="${escapeHtml(c.msdial_bin || "")}">
+            <button class="btn" id="btnBrowseMsdial" type="button">浏览</button>
           </div>
         </div>
         <div class="form-row full">
           <label>MsfinderConsoleApp 路径</label>
           <div class="input-group">
-            <input class="input" id="cfgMsfinder" value="${escapeHtml(c.msfinder_bin || "")}">
-            <button class="btn" id="btnBrowseMsfinder">浏览</button>
+            <input class="input mono" id="cfgMsfinder" value="${escapeHtml(c.msfinder_bin || "")}">
+            <button class="btn" id="btnBrowseMsfinder" type="button">浏览</button>
           </div>
         </div>
       </div>
       <div style="margin-top:14px">
-        <button class="btn btn-primary" id="btnSaveCfg">保存并重新检测</button>
+        <button class="btn btn-primary" id="btnSaveCfg" type="button">保存路径并重新检测</button>
       </div>
 
+      <div style="margin-top:20px">
+        <h3>已挂载磁盘与 NAS 共享</h3>
+        <table class="data-table">
+          <thead><tr><th>类型</th><th>名称</th><th>挂载路径</th><th>文件系统</th><th>容量</th></tr></thead>
+          <tbody>${mountRows || '<tr><td colspan="5" class="muted">未检测到挂载项</td></tr>'}</tbody>
+        </table>
+      </div>
+      ${unmountedBlock}
+
       <div class="warn-box">
-        <strong>重要提示：</strong>MS-DIAL / MS-FINDER 底层质谱解析组件对<strong>数据文件路径中的中文/全角字符</strong>较为敏感。请尽量将原始数据、方法文件、谱库和输出目录放在纯英文路径下。
+        <strong>提示：</strong>MS-DIAL / MS-FINDER 底层质谱解析组件对数据路径中的中文或全角字符较为敏感，实际处理质谱数据时建议把原始数据、方法文件和输出目录放在纯英文路径下。
       </div>
     </div>
   `;
-  const container = document.getElementById("viewContainer");
-  container.innerHTML = html;
 
+  document.getElementById("btnRefreshEnv").onclick = async () => {
+    try {
+      state.config = await apiJson("/api/config");
+      updateTopbarEnv();
+      renderOverview();
+      toast("环境与磁盘信息已刷新");
+    } catch (e) {
+      toast("刷新失败: " + e.message);
+    }
+  };
   document.getElementById("btnBrowseMsdial").onclick = () => openFsPicker("file", c.msdial_bin, (p) => { document.getElementById("cfgMsdial").value = p; });
   document.getElementById("btnBrowseMsfinder").onclick = () => openFsPicker("file", c.msfinder_bin, (p) => { document.getElementById("cfgMsfinder").value = p; });
   document.getElementById("btnSaveCfg").onclick = async () => {
@@ -412,6 +473,7 @@ function renderOverview() {
           msfinder_bin: document.getElementById("cfgMsfinder").value,
         }),
       });
+      updateTopbarEnv();
       toast("已保存并完成检测");
       renderOverview();
     } catch (e) {
@@ -419,6 +481,10 @@ function renderOverview() {
     }
   };
 }
+
+// ---------------------------------------------------------------------------
+// Command Form Views
+// ---------------------------------------------------------------------------
 
 function renderFormView(cmd) {
   const def = CMD_DEFS[cmd];
@@ -452,7 +518,7 @@ function renderFormView(cmd) {
         <div class="form-row full">
           <label>${escapeHtml(fd.label)}${reqMark}</label>
           <div class="input-group">
-            <input class="input" id="fld_${fd.key}" data-fkey="${fd.key}" value="${escapeHtml(val || "")}" placeholder="点击右侧浏览或直接粘贴路径">
+            <input class="input mono" id="fld_${fd.key}" data-fkey="${fd.key}" value="${escapeHtml(val || "")}" placeholder="点击右侧浏览或直接输入绝对路径">
             <button class="btn" type="button" data-browse="${fd.key}" data-bmode="${fd.type}">浏览</button>
           </div>
           ${hintHtml}
@@ -461,29 +527,27 @@ function renderFormView(cmd) {
     return `
       <div class="form-row">
         <label>${escapeHtml(fd.label)}${reqMark}</label>
-        <input class="input" type="${fd.type === "number" ? "text" : "text"}" id="fld_${fd.key}" data-fkey="${fd.key}" value="${escapeHtml(val || "")}">
+        <input class="input mono" type="text" id="fld_${fd.key}" data-fkey="${fd.key}" value="${escapeHtml(val || "")}">
         ${hintHtml}
       </div>`;
   }).join("");
 
   let extraCard = "";
-  if (def.hasMethod) {
-    extraCard = renderMsdialMethodCard(def.methodMode);
-  } else if (def.hasIni) {
-    extraCard = renderMsfinderIniCard();
-  }
+  if (def.hasMethod) extraCard = renderMsdialMethodCard(def.methodMode);
+  else if (def.hasIni) extraCard = renderMsfinderIniCard();
 
   const container = document.getElementById("viewContainer");
   container.innerHTML = `
     <div class="card">
-      <h2>${escapeHtml(def.title)}</h2>
+      <div class="card-header-line">
+        <h2>${escapeHtml(def.title)}</h2>
+      </div>
       <p class="card-desc">${escapeHtml(def.desc)}</p>
       <div class="form-grid">${fieldsHtml}</div>
     </div>
     ${extraCard}
   `;
 
-  // Bind command form controls
   container.querySelectorAll("[data-fkey]").forEach((el) => {
     const key = el.dataset.fkey;
     const handler = () => {
@@ -521,7 +585,7 @@ function renderParamField(secIdx, fIdx, f, prefix) {
       <div class="form-row">
         <div class="checkbox-row">
           <input type="checkbox" id="${id}" data-ps="${secIdx}" data-pf="${fIdx}" ${checked ? "checked" : ""}>
-          <label for="${id}" style="font-weight:500">${escapeHtml(f.label)} <span class="muted">(${escapeHtml(f.key)})</span></label>
+          <label for="${id}" style="font-weight:500">${escapeHtml(f.label)} <span class="muted mono">(${escapeHtml(f.key)})</span></label>
         </div>
       </div>`;
   }
@@ -529,24 +593,24 @@ function renderParamField(secIdx, fIdx, f, prefix) {
     const opts = (f.options || []).map((o) => `<option value="${escapeHtml(o)}" ${String(f.value).toLowerCase() === String(o).toLowerCase() ? "selected" : ""}>${o === "" ? "(默认/留空)" : escapeHtml(o)}</option>`).join("");
     return `
       <div class="form-row">
-        <label>${escapeHtml(f.label)} <span class="muted">(${escapeHtml(f.key)})</span></label>
+        <label>${escapeHtml(f.label)} <span class="muted mono">(${escapeHtml(f.key)})</span></label>
         <select id="${id}" data-ps="${secIdx}" data-pf="${fIdx}">${opts}</select>
       </div>`;
   }
   if (f.type === "file") {
     return `
       <div class="form-row" style="grid-column:1/-1">
-        <label>${escapeHtml(f.label)} <span class="muted">(${escapeHtml(f.key)})</span></label>
+        <label>${escapeHtml(f.label)} <span class="muted mono">(${escapeHtml(f.key)})</span></label>
         <div class="input-group">
-          <input class="input" id="${id}" data-ps="${secIdx}" data-pf="${fIdx}" value="${escapeHtml(f.value || "")}">
+          <input class="input mono" id="${id}" data-ps="${secIdx}" data-pf="${fIdx}" value="${escapeHtml(f.value || "")}">
           <button class="btn btn-sm" type="button" data-pbrowse="${secIdx},${fIdx}">浏览</button>
         </div>
       </div>`;
   }
   return `
     <div class="form-row">
-      <label>${escapeHtml(f.label)} <span class="muted">(${escapeHtml(f.key)})</span></label>
-      <input class="input" id="${id}" data-ps="${secIdx}" data-pf="${fIdx}" value="${escapeHtml(f.value || "")}">
+      <label>${escapeHtml(f.label)} <span class="muted mono">(${escapeHtml(f.key)})</span></label>
+      <input class="input mono" id="${id}" data-ps="${secIdx}" data-pf="${fIdx}" value="${escapeHtml(f.value || "")}">
       ${f.hint ? `<div class="hint">${escapeHtml(f.hint)}</div>` : ""}
     </div>`;
 }
@@ -555,31 +619,31 @@ function renderMsdialMethodCard(mode) {
   const m = state.msdialMethod;
   let body = "";
   if (state.msdialParamMode === "raw") {
-    body = `<textarea class="code" id="msdialRawText" placeholder="点击「拉取官方默认模板」或「读取已有文件」">${escapeHtml(m.raw || "")}</textarea>`;
+    body = `<textarea class="code" id="msdialRawText" placeholder="点击「拉取官方默认模板」或「读取本地文件」">${escapeHtml(m.raw || "")}</textarea>`;
   } else if (m.parsed && m.parsed.sections) {
     body = m.parsed.sections.map((sec, sIdx) => `
       <details class="section-block" ${sIdx < 3 ? "open" : ""}>
-        <summary><span>${escapeHtml(sec.label)} <span class="muted">(${escapeHtml(sec.name)})</span></span><span class="muted">${sec.fields.length} 项</span></summary>
+        <summary><span>${escapeHtml(sec.label)} <span class="muted mono">(${escapeHtml(sec.name)})</span></span><span class="muted mono">${sec.fields.length} 项</span></summary>
         <div class="section-body">${sec.fields.map((f, fIdx) => renderParamField(sIdx, fIdx, f, "md")).join("")}</div>
       </details>
     `).join("");
   } else {
-    body = `<div class="muted">尚未加载模板。点击上方「拉取官方默认模板」即可直接从 <code>MSDIALCUI template ${escapeHtml(mode)}</code> 生成可视化表单。</div>`;
+    body = `<div class="muted">尚未加载模板。点击上方「拉取官方默认模板」即可从 <code>MSDIALCUI template ${escapeHtml(mode)}</code> 生成可视化表单。</div>`;
   }
 
   return `
     <div class="card">
-      <h3>配套方法文件编辑器 (method.txt)</h3>
+      <h3>方法文件编辑器 (method.txt)</h3>
       <div class="param-toolbar">
-        <select id="mdIonMode" style="width:140px">
+        <select id="mdIonMode" style="width:150px">
           <option value="Positive" ${m.ionmode === "Positive" ? "selected" : ""}>Positive (正离子)</option>
           <option value="Negative" ${m.ionmode === "Negative" ? "selected" : ""}>Negative (负离子)</option>
         </select>
-        <button class="btn btn-primary btn-sm" id="btnLoadTemplate">拉取官方默认模板</button>
-        <button class="btn btn-sm" id="btnOpenMethodFile">读取本地文件</button>
-        <button class="btn btn-sm" id="btnSaveMethodFile">保存到 -m 路径</button>
+        <button class="btn btn-primary btn-sm" id="btnLoadTemplate" type="button">拉取官方默认模板</button>
+        <button class="btn btn-sm" id="btnOpenMethodFile" type="button">读取本地文件</button>
+        <button class="btn btn-sm" id="btnSaveMethodFile" type="button">保存到 -m 路径</button>
         <span class="spacer"></span>
-        <button class="btn btn-sm" id="btnToggleMdMode">${state.msdialParamMode === "form" ? "切换为文本源码" : "切换为可视化表单"}</button>
+        <button class="btn btn-sm" id="btnToggleMdMode" type="button">${state.msdialParamMode === "form" ? "切换文本源码" : "切换可视化表单"}</button>
       </div>
       ${body}
     </div>`;
@@ -623,10 +687,10 @@ function bindMsdialMethodCard(mode, cmd) {
   document.getElementById("btnSaveMethodFile").onclick = async () => {
     let target = state.forms[cmd].method || m.path;
     if (!target) {
-      target = prompt("请输入保存 method.txt 的完整路径：", "/home/syu/下载/MsDial For Linux/method.txt");
-      if (!target) return;
-      state.forms[cmd].method = target;
-      m.path = target;
+      toast("请先在上方 -m 字段填写或浏览一个保存路径");
+      const inp = document.getElementById("fld_method");
+      if (inp) inp.focus();
+      return;
     }
     try {
       const payload = state.msdialParamMode === "raw"
@@ -634,7 +698,7 @@ function bindMsdialMethodCard(mode, cmd) {
         : { path: target, kind: "msdial_method", parsed: m.parsed, raw: m.raw };
       const data = await apiJson("/api/file/write", { method: "POST", body: JSON.stringify(payload) });
       m.raw = data.raw;
-      toast(`已保存 (${data.bytes} 字节): ${data.path}`);
+      toast(`已保存 (${data.bytes} B): ${data.path}`);
       renderFormView(cmd);
     } catch (e) {
       toast("保存失败: " + e.message);
@@ -677,14 +741,10 @@ function bindMsdialMethodCard(mode, cmd) {
 
 function serializeMethodClient(parsed) {
   const lines = [];
-  if (parsed.header && parsed.header.trim()) {
-    lines.push(parsed.header.trim(), "");
-  }
+  if (parsed.header && parsed.header.trim()) lines.push(parsed.header.trim(), "");
   for (const sec of parsed.sections || []) {
     lines.push(`# ${sec.name}`);
-    for (const f of sec.fields || []) {
-      lines.push(`${f.key}: ${f.value}`);
-    }
+    for (const f of sec.fields || []) lines.push(`${f.key}: ${f.value}`);
     lines.push("");
   }
   return lines.join("\n").trimEnd() + "\n";
@@ -694,9 +754,7 @@ function serializeIniClient(parsed) {
   const lines = [];
   for (const sec of parsed.sections || []) {
     lines.push(`#${sec.name}`);
-    for (const f of sec.fields || []) {
-      lines.push(`${f.key}=${f.value}`);
-    }
+    for (const f of sec.fields || []) lines.push(`${f.key}=${f.value}`);
     lines.push("");
   }
   return lines.join("\n").trimEnd() + "\n";
@@ -710,7 +768,7 @@ function renderMsfinderIniCard() {
   } else if (ini.parsed && ini.parsed.sections) {
     body = ini.parsed.sections.map((sec, sIdx) => `
       <details class="section-block" ${sIdx < 2 ? "open" : ""}>
-        <summary><span>${escapeHtml(sec.label)} <span class="muted">(${escapeHtml(sec.name)})</span></span><span class="muted">${sec.fields.length} 项</span></summary>
+        <summary><span>${escapeHtml(sec.label)} <span class="muted mono">(${escapeHtml(sec.name)})</span></span><span class="muted mono">${sec.fields.length} 项</span></summary>
         <div class="section-body">${sec.fields.map((f, fIdx) => renderParamField(sIdx, fIdx, f, "mf")).join("")}</div>
       </details>
     `).join("");
@@ -719,13 +777,13 @@ function renderMsfinderIniCard() {
   }
   return `
     <div class="card">
-      <h3>配套参数文件编辑器 (MSFINDER.INI)</h3>
+      <h3>参数文件编辑器 (MSFINDER.INI)</h3>
       <div class="param-toolbar">
-        <button class="btn btn-primary btn-sm" id="btnLoadMfDefault">加载默认参数</button>
-        <button class="btn btn-sm" id="btnOpenMfIni">读取本地 INI</button>
-        <button class="btn btn-sm" id="btnSaveMfIni">保存到 -m 路径</button>
+        <button class="btn btn-primary btn-sm" id="btnLoadMfDefault" type="button">加载默认参数</button>
+        <button class="btn btn-sm" id="btnOpenMfIni" type="button">读取本地 INI</button>
+        <button class="btn btn-sm" id="btnSaveMfIni" type="button">保存到 -m 路径</button>
         <span class="spacer"></span>
-        <button class="btn btn-sm" id="btnToggleMfMode">${state.msfinderParamMode === "form" ? "切换为文本源码" : "切换为可视化表单"}</button>
+        <button class="btn btn-sm" id="btnToggleMfMode" type="button">${state.msfinderParamMode === "form" ? "切换文本源码" : "切换可视化表单"}</button>
       </div>
       ${body}
     </div>`;
@@ -765,10 +823,10 @@ function bindMsfinderIniCard(cmd) {
   document.getElementById("btnSaveMfIni").onclick = async () => {
     let target = state.forms[cmd].method || ini.path;
     if (!target) {
-      target = prompt("请输入保存 MSFINDER.INI 的完整路径：", "/run/media/syu/软件/MsFinder for Linux/MSFINDER.INI");
-      if (!target) return;
-      state.forms[cmd].method = target;
-      ini.path = target;
+      toast("请先在上方 -m 字段填写或浏览一个保存路径");
+      const inp = document.getElementById("fld_method");
+      if (inp) inp.focus();
+      return;
     }
     try {
       const payload = state.msfinderParamMode === "raw"
@@ -776,7 +834,7 @@ function bindMsfinderIniCard(cmd) {
         : { path: target, kind: "msfinder_ini", parsed: ini.parsed, raw: ini.raw };
       const data = await apiJson("/api/file/write", { method: "POST", body: JSON.stringify(payload) });
       ini.raw = data.raw;
-      toast(`已保存 (${data.bytes} 字节): ${data.path}`);
+      toast(`已保存 (${data.bytes} B): ${data.path}`);
       renderFormView(cmd);
     } catch (e) {
       toast("保存失败: " + e.message);
@@ -823,7 +881,7 @@ function bindMsfinderIniCard(cmd) {
 
 function setTermStatus(status, label) {
   const pill = document.getElementById("termStatus");
-  pill.className = "status-pill " + (status || "");
+  pill.className = "status-tag " + (status || "");
   pill.textContent = label;
   document.getElementById("btnStopCmd").hidden = status !== "running";
 }
@@ -841,7 +899,7 @@ async function execCli(tool, args) {
   }
   const term = document.getElementById("termBody");
   term.textContent = `$ ${[tool === "msdial" ? state.config.msdial_bin : state.config.msfinder_bin, ...args].map(shQuote).join(" ")}\n`;
-  setTermStatus("running", "运行中...");
+  setTermStatus("running", "RUNNING");
   try {
     const job = await apiJson("/api/exec", {
       method: "POST",
@@ -853,7 +911,7 @@ async function execCli(tool, args) {
     es.addEventListener("line", (e) => appendTerm(JSON.parse(e.data)));
     es.addEventListener("done", (e) => {
       const info = JSON.parse(e.data);
-      const label = info.status === "done" ? `完成 (退出码 ${info.returncode})` : info.status === "stopped" ? "已停止" : `失败 (退出码 ${info.returncode})`;
+      const label = info.status === "done" ? `DONE (rc=${info.returncode})` : info.status === "stopped" ? "STOPPED" : `FAILED (rc=${info.returncode})`;
       setTermStatus(info.status, label);
       appendTerm(`\n[${label}]`);
       es.close();
@@ -864,7 +922,7 @@ async function execCli(tool, args) {
       state.evtSource = null;
     };
   } catch (e) {
-    setTermStatus("failed", "启动失败");
+    setTermStatus("failed", "ERROR");
     appendTerm("[错误] " + e.message);
   }
 }
@@ -898,26 +956,82 @@ function exportShellScript() {
 }
 
 // ---------------------------------------------------------------------------
-// File/Folder Browser Modal
+// 2-Pane File/Folder/Disk/NAS Browser Modal
 // ---------------------------------------------------------------------------
 
-let fsCtx = { mode: "any", currentDir: "", selected: "", cb: null };
+let fsCtx = { mode: "any", currentDir: "", selected: "", selectedIsDir: false, cb: null };
+
+function closeFsModal() {
+  document.getElementById("fsModal").hidden = true;
+  document.getElementById("fsMkdirBar").hidden = true;
+  fsCtx.cb = null;
+}
+
+function updateFsSelectedDisplay() {
+  const target = fsCtx.selected || fsCtx.currentDir || "-";
+  document.getElementById("fsSelectedText").textContent = target;
+  const btn = document.getElementById("fsConfirm");
+  if (fsCtx.mode === "file") {
+    btn.disabled = !fsCtx.selected || fsCtx.selectedIsDir;
+    btn.textContent = fsCtx.selected && !fsCtx.selectedIsDir ? "确认选择文件" : "请选择文件";
+  } else if (fsCtx.mode === "dir") {
+    btn.disabled = !target || target === "-";
+    btn.textContent = fsCtx.selected && fsCtx.selectedIsDir ? "确认所选目录" : "使用当前目录";
+  } else {
+    btn.disabled = !target || target === "-";
+    btn.textContent = "确认选择";
+  }
+}
+
+async function renderFsSidebar() {
+  const sb = document.getElementById("fsSidebar");
+  let data;
+  try {
+    data = await apiJson("/api/fs/mounts");
+  } catch {
+    data = { mounts: state.config?.quick_paths || [], unmounted: [] };
+  }
+  const groups = [
+    { key: "shortcut", title: "常用与工作区", match: (m) => m.kind === "shortcut" || m.kind === "workspace" },
+    { key: "disk", title: "本地硬盘", match: (m) => m.kind === "disk" },
+    { key: "nas", title: "NAS 网络共享", match: (m) => m.kind === "nas" },
+  ];
+  let html = "";
+  for (const g of groups) {
+    const items = (data.mounts || []).filter(g.match);
+    if (!items.length) continue;
+    html += `<div class="fs-side-group">${g.title}</div>`;
+    for (const it of items) {
+      const active = fsCtx.currentDir === it.path ? "active" : "";
+      html += `
+        <button type="button" class="fs-side-item ${active}" data-mount="${escapeHtml(it.path)}" title="${escapeHtml(it.path)}">
+          <span>${escapeHtml(it.label)}</span>
+          <span class="fs-side-meta">${escapeHtml(it.size || "")}</span>
+        </button>`;
+    }
+  }
+  if ((data.unmounted || []).length) {
+    html += `<div class="fs-side-group">未挂载分区</div>`;
+    for (const u of data.unmounted) {
+      html += `<div class="fs-side-unmounted" title="${escapeHtml(u.name)} (${escapeHtml(u.fstype)})"><span>${escapeHtml(u.label)}</span><span class="mono">${escapeHtml(u.size)}</span></div>`;
+    }
+  }
+  sb.innerHTML = html;
+  sb.querySelectorAll("[data-mount]").forEach((btn) => {
+    btn.onclick = () => loadFsDir(btn.dataset.mount);
+  });
+}
 
 async function openFsPicker(mode, initialPath, cb) {
-  fsCtx = { mode, currentDir: "", selected: "", cb };
-  document.getElementById("fsModalTitle").textContent = mode === "dir" ? "选择文件夹" : mode === "file" ? "选择文件" : "选择文件或文件夹";
+  fsCtx = { mode, currentDir: "", selected: "", selectedIsDir: false, cb };
+  document.getElementById("fsModalTitle").textContent =
+    mode === "dir" ? "选择文件夹" : mode === "file" ? "选择文件" : "选择文件或文件夹";
+  document.getElementById("fsModeTag").textContent =
+    mode === "dir" ? "DIRECTORY" : mode === "file" ? "FILE" : "FILE / DIR";
+  document.getElementById("fsMkdirBar").hidden = true;
   document.getElementById("fsModal").hidden = false;
 
-  const qp = document.getElementById("fsQuickPaths");
-  qp.innerHTML = "";
-  (state.config?.quick_paths || []).forEach((q) => {
-    const b = document.createElement("button");
-    b.className = "btn btn-sm";
-    b.textContent = q.label;
-    b.onclick = () => loadFsDir(q.path);
-    qp.appendChild(b);
-  });
-
+  await renderFsSidebar();
   await loadFsDir(initialPath || (state.config?.quick_paths?.[0]?.path) || "");
 }
 
@@ -926,39 +1040,51 @@ async function loadFsDir(path) {
     const data = await apiJson(`/api/fs/list?path=${encodeURIComponent(path || "")}`);
     fsCtx.currentDir = data.path;
     fsCtx.selected = "";
+    fsCtx.selectedIsDir = false;
     document.getElementById("fsCurrentPath").value = data.path;
-    document.getElementById("fsUp").disabled = !data.parent;
-    document.getElementById("fsUp").onclick = () => data.parent && loadFsDir(data.parent);
+    const upBtn = document.getElementById("fsUp");
+    upBtn.disabled = !data.parent;
+    upBtn.onclick = () => data.parent && loadFsDir(data.parent);
+
+    // Highlight active mount in sidebar
+    document.querySelectorAll("#fsSidebar .fs-side-item").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mount === data.path);
+    });
 
     const list = document.getElementById("fsList");
     list.innerHTML = "";
+    if (!data.entries.length) {
+      list.innerHTML = `<div class="muted" style="padding:18px 12px">此目录为空。</div>`;
+    }
     for (const ent of data.entries) {
       const row = document.createElement("div");
       row.className = "fs-item";
-      const icon = ent.is_dir ? "📁" : "📄";
-      const sizeStr = ent.is_dir ? "" : formatBytes(ent.size);
-      row.innerHTML = `<span>${icon}</span><span>${escapeHtml(ent.name)}</span><span class="fs-size">${sizeStr}</span>`;
+      const badge = ent.is_dir ? '<span class="fs-badge dir">DIR</span>' : '<span class="fs-badge">FILE</span>';
+      const sizeStr = ent.is_dir ? "-" : formatBytes(ent.size);
+      row.innerHTML = `${badge}<span class="fs-name" title="${escapeHtml(ent.name)}">${escapeHtml(ent.name)}</span><span class="fs-size">${sizeStr}</span>`;
       row.onclick = () => {
         list.querySelectorAll(".fs-item").forEach((x) => x.classList.remove("selected"));
         row.classList.add("selected");
         fsCtx.selected = ent.path;
+        fsCtx.selectedIsDir = ent.is_dir;
+        updateFsSelectedDisplay();
       };
       row.ondblclick = () => {
         if (ent.is_dir) loadFsDir(ent.path);
-        else if (fsCtx.mode !== "dir") {
-          finishFsPicker(ent.path);
-        }
+        else if (fsCtx.mode !== "dir") finishFsPicker(ent.path);
       };
       list.appendChild(row);
     }
+    updateFsSelectedDisplay();
   } catch (e) {
     toast("无法打开目录: " + e.message);
   }
 }
 
 function finishFsPicker(path) {
-  document.getElementById("fsModal").hidden = true;
-  if (fsCtx.cb) fsCtx.cb(path);
+  const cb = fsCtx.cb;
+  closeFsModal();
+  if (cb && path) cb(path);
 }
 
 function formatBytes(n) {
@@ -986,8 +1112,8 @@ async function init() {
   });
   document.getElementById("btnCopyCmd").onclick = async () => {
     try {
-      await navigator.clipboard.writeText(buildCommandString(state.activeCmd));
-      toast("已复制完整 CLI 命令");
+      const ok = await copyTextSafe(buildCommandString(state.activeCmd));
+      toast(ok ? "已复制完整 CLI 命令" : "复制失败，请手动选中复制");
     } catch {
       toast("请手动选中命令复制");
     }
@@ -1013,26 +1139,58 @@ async function init() {
     document.getElementById("termBody").textContent = "";
   };
 
-  // Modal bindings
-  const close = () => { document.getElementById("fsModal").hidden = true; };
-  document.getElementById("fsClose").onclick = close;
-  document.getElementById("fsCancel").onclick = close;
+  // Modal bindings (close / cancel / backdrop click / ESC / inline mkdir)
+  document.getElementById("fsClose").onclick = closeFsModal;
+  document.getElementById("fsCancel").onclick = closeFsModal;
+  document.getElementById("fsModal").onclick = (e) => {
+    if (e.target.id === "fsModal") closeFsModal();
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !document.getElementById("fsModal").hidden) {
+      closeFsModal();
+    }
+  });
   document.getElementById("fsGo").onclick = () => loadFsDir(document.getElementById("fsCurrentPath").value);
-  document.getElementById("fsMkdir").onclick = async () => {
-    const name = prompt("新建文件夹名称：");
+  document.getElementById("fsCurrentPath").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") loadFsDir(e.target.value);
+  });
+  document.getElementById("fsRefresh").onclick = async () => {
+    await renderFsSidebar();
+    await loadFsDir(fsCtx.currentDir);
+    toast("已刷新目录与磁盘列表");
+  };
+  document.getElementById("fsMkdir").onclick = () => {
+    const bar = document.getElementById("fsMkdirBar");
+    bar.hidden = false;
+    const inp = document.getElementById("fsMkdirName");
+    inp.value = "";
+    inp.focus();
+  };
+  document.getElementById("fsMkdirCancel").onclick = () => {
+    document.getElementById("fsMkdirBar").hidden = true;
+  };
+  document.getElementById("fsMkdirConfirm").onclick = async () => {
+    const name = document.getElementById("fsMkdirName").value.trim();
     if (!name) return;
     try {
       const r = await apiJson("/api/fs/mkdir", {
         method: "POST",
         body: JSON.stringify({ parent: fsCtx.currentDir, name }),
       });
-      loadFsDir(r.path);
+      document.getElementById("fsMkdirBar").hidden = true;
+      await loadFsDir(r.path);
+      toast("已创建目录: " + name);
     } catch (e) {
       toast("新建失败: " + e.message);
     }
   };
-  document.getElementById("fsSelectCurrent").onclick = () => {
-    finishFsPicker(fsCtx.selected || fsCtx.currentDir);
+  document.getElementById("fsConfirm").onclick = () => {
+    const target = fsCtx.selected || fsCtx.currentDir;
+    if (fsCtx.mode === "file" && (!fsCtx.selected || fsCtx.selectedIsDir)) {
+      toast("请先单击选中一个文件，或双击进入文件夹");
+      return;
+    }
+    finishFsPicker(target);
   };
 
   try {
@@ -1041,6 +1199,7 @@ async function init() {
     state.config = {};
     toast("加载环境状态失败: " + e.message);
   }
+  updateTopbarEnv();
   switchCmd("overview");
 }
 

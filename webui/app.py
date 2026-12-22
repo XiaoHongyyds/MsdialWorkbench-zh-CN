@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import queue
+import re
 import shlex
 import subprocess
 import sys
@@ -58,6 +59,109 @@ def save_config(cfg: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+_VIRTUAL_FS_TYPES = {
+    "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2",
+    "pstore", "bpf", "securityfs", "debugfs", "tracefs", "fusectl", "configfs",
+    "mqueue", "hugetlbfs", "autofs", "squashfs", "overlay", "ramfs", "efivarfs",
+    "rpc_pipefs", "nsfs", "binfmt_misc", "fuse.portal", "fuse.gvfsd-fuse",
+}
+
+
+def discover_mounts() -> List[dict]:
+    """Discover real local disks and network shares (NAS/SMB/NFS) dynamically."""
+    mounts: List[dict] = []
+    seen = set()
+
+    def add(label: str, path: str, kind: str, fstype: str = "", size_hint: str = "") -> None:
+        if path in seen or not pathlib.Path(path).exists():
+            return
+        seen.add(path)
+        mounts.append({"label": label, "path": path, "kind": kind, "fstype": fstype, "size": size_hint})
+
+    home = str(pathlib.Path.home())
+    add("主目录 (~)", home, "shortcut")
+    add("MsDial 工作区", "/home/syu/下载/MsDial For Linux", "workspace")
+    add("MsFinder 工作区", "/run/media/syu/软件/MsFinder for Linux", "workspace")
+
+    # Parse /proc/mounts for all mounted disks & CIFS/NFS shares
+    proc_mounts = pathlib.Path("/proc/mounts")
+    if proc_mounts.exists():
+        for line in proc_mounts.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            src, raw_mp, fstype = parts[0], parts[1], parts[2]
+            if fstype in _VIRTUAL_FS_TYPES:
+                continue
+            # Unescape octal escapes like \040 (space) without corrupting UTF-8 names
+            mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), raw_mp)
+            if mp.startswith("/snap/") or mp.startswith("/boot"):
+                continue
+            size_hint = ""
+            try:
+                st = os.statvfs(mp)
+                total_gb = (st.f_blocks * st.f_frsize) / (1024 ** 3)
+                if total_gb >= 1024:
+                    size_hint = f"{total_gb / 1024:.1f}T"
+                elif total_gb >= 1:
+                    size_hint = f"{total_gb:.0f}G"
+            except Exception:
+                pass
+            if fstype in ("cifs", "nfs", "nfs4", "smb3"):
+                name = pathlib.Path(mp).name or src
+                add(f"NAS / {name}", mp, "nas", fstype, size_hint)
+            elif mp == "/":
+                add("系统根目录 (/)", "/", "disk", fstype, size_hint)
+            else:
+                name = pathlib.Path(mp).name or mp
+                add(f"本地盘 / {name}", mp, "disk", fstype, size_hint)
+
+    # Also ensure /home/syu/NAS itself is reachable if present
+    nas_root = pathlib.Path.home() / "NAS"
+    if nas_root.is_dir():
+        add("NAS 根目录", str(nas_root), "nas")
+
+    return mounts
+
+
+def discover_unmounted_partitions() -> List[dict]:
+    """Return unmounted non-system block partitions (read-only info for user clarity)."""
+    items: List[dict] = []
+    try:
+        res = subprocess.run(
+            ["lsblk", "-J", "-o", "NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT,TYPE"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode != 0:
+            return items
+        data = json.loads(res.stdout)
+
+        def walk(nodes):
+            for n in nodes or []:
+                if n.get("type") == "part" and not n.get("mountpoint"):
+                    fstype = (n.get("fstype") or "").lower()
+                    if fstype in ("ntfs", "ext4", "exfat", "btrfs", "xfs", "vfat"):
+                        label = n.get("label") or ""
+                        size = n.get("size") or ""
+                        # Skip tiny EFI / recovery partitions
+                        if size.endswith("M"):
+                            continue
+                        items.append({
+                            "name": f"/dev/{n.get('name')}",
+                            "label": label or "(无卷标)",
+                            "size": size,
+                            "fstype": fstype,
+                        })
+                walk(n.get("children"))
+
+        walk(data.get("blockdevices"))
+    except Exception:
+        pass
+    return items
+
+
 def probe_cli_status(cfg: dict) -> dict:
     msdial_path = pathlib.Path(cfg["msdial_bin"])
     msfinder_path = pathlib.Path(cfg["msfinder_bin"])
@@ -80,15 +184,8 @@ def probe_cli_status(cfg: dict) -> dict:
     msfinder_res_dir = msfinder_path.parent / "Resources"
     db_files = sorted(p.name for p in msfinder_res_dir.iterdir() if p.is_file()) if msfinder_res_dir.is_dir() else []
 
-    quick_paths = [
-        {"label": "主目录", "path": str(pathlib.Path.home())},
-        {"label": "MsDial For Linux", "path": "/home/syu/下载/MsDial For Linux"},
-        {"label": "MsFinder for Linux", "path": "/run/media/syu/软件/MsFinder for Linux"},
-    ]
-    nas = pathlib.Path.home() / "NAS"
-    if nas.exists():
-        quick_paths.append({"label": "NAS", "path": str(nas)})
-    quick_paths = [q for q in quick_paths if pathlib.Path(q["path"]).exists()]
+    mounts = discover_mounts()
+    unmounted = discover_unmounted_partitions()
 
     return {
         "msdial_bin": cfg["msdial_bin"],
@@ -98,7 +195,8 @@ def probe_cli_status(cfg: dict) -> dict:
         "msfinder_ok": msfinder_ok,
         "msfinder_db_count": len(db_files),
         "msfinder_dbs": db_files,
-        "quick_paths": quick_paths,
+        "quick_paths": mounts,
+        "unmounted_partitions": unmounted,
     }
 
 
@@ -199,6 +297,14 @@ def api_config():
     else:
         cfg = load_config()
     return jsonify(probe_cli_status(cfg))
+
+
+@app.route("/api/fs/mounts")
+def api_fs_mounts():
+    return jsonify({
+        "mounts": discover_mounts(),
+        "unmounted": discover_unmounted_partitions(),
+    })
 
 
 @app.route("/api/fs/list")
