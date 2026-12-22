@@ -1,0 +1,51 @@
+# Build caches and upstream source
+upstream/
+build/
+artifacts/
+*.zip
+*.tar.gz
+*.exe
+*.dll
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Temp & logs
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Data / libraries (never commit)
+*.mzML
+*.mzXML
+*.parquet
+*.lbm2
+*.icd
+*.msd
+*.esd
+*.etm
+*.efd
+*.egm
+*.eif
+*.cho
+*.ndb
+*.pid
+*.ufd
+*.mddata
+*.mdproject
+*.pai2
+*.dcl
+*.arf2
+*.aef
+
+# Secrets / local config
+.env
+*.key
+*.pem
+*.pfx

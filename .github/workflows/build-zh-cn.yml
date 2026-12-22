@@ -1,0 +1,346 @@
+name: Build zh-CN (MS-DIAL 5 & MS-FINDER)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "上游 MsdialWorkbench 的 commit / tag / branch（留空使用 upstream.json）"
+        required: false
+        default: ""
+      download_libraries:
+        description: "是否下载内置数据库文件（Zenodo / 官方 Release）"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  build-msdial5-gui:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout localization repo
+        uses: actions/checkout@v4
+        with:
+          path: l10n
+
+      - name: Resolve upstream ref
+        id: meta
+        shell: pwsh
+        run: |
+          $cfg = Get-Content l10n/upstream.json | ConvertFrom-Json
+          $ref = "${{ inputs.upstream_ref }}"
+          if ([string]::IsNullOrWhiteSpace($ref)) { $ref = $cfg.ref }
+          "repo=$($cfg.repository)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "ref=$ref" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Clone upstream MsdialWorkbench
+        shell: pwsh
+        run: |
+          git init upstream
+          git -C upstream remote add origin "${{ steps.meta.outputs.repo }}"
+          git -C upstream fetch --depth 1 origin "${{ steps.meta.outputs.ref }}"
+          git -C upstream checkout FETCH_HEAD
+          git -C upstream rev-parse HEAD
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Apply & validate zh-CN localization
+        shell: pwsh
+        run: |
+          python l10n/scripts/apply_l10n.py --source upstream --target msdial-gui --stats
+          python l10n/scripts/validate_l10n.py --source upstream --target msdial-gui
+
+      - name: Add local NuGet source
+        shell: pwsh
+        run: dotnet nuget add source "${{ github.workspace }}\upstream\Assemblies" --name MsdialWorkbenchAssemblies
+
+      - name: Publish MS-DIAL 5 GUI (net48, win-x64)
+        shell: pwsh
+        run: |
+          $dl = if ("${{ inputs.download_libraries }}" -eq "false") { "false" } else { "true" }
+          dotnet restore upstream/src/MSDIAL5/MsdialGuiApp/MsdialGuiApp.csproj `
+            /property:Configuration="Release vendor unsupported" `
+            /property:RestoreLockedMode=false `
+            /property:DownloadLibraries=false
+          dotnet publish upstream/src/MSDIAL5/MsdialGuiApp/MsdialGuiApp.csproj `
+            --no-restore `
+            -p:PublishProfile=FolderProfile `
+            -p:DownloadLibrary=false `
+            -p:DownloadLibraries=false `
+            -p:ErrorOnDuplicatePublishOutputFiles=false `
+            -p:RestoreLockedMode=false `
+            -o artifact `
+            --configuration "Release vendor unsupported" `
+            --framework net48
+          Copy-Item -Path upstream/LGPL.txt, upstream/THIRD-PARTY-LICENSE-README.md, l10n/README.md -Destination artifact -Force
+          if (-not (Test-Path "artifact/MSDIAL.exe")) {
+            throw "MSDIAL.exe not found in artifact!"
+          }
+          if ($dl -eq "true") {
+            Write-Host "Attempting to download optional MS-DIAL library DBs from Zenodo..."
+            $resDir = "artifact/Resources"
+            New-Item -ItemType Directory -Force -Path $resDir | Out-Null
+            $urls = @(
+              @{ url = "https://zenodo.org/records/12618137/files/InchikeyClassyfireDB-VS5.icd"; name = "InchikeyClassyfireDB-VS5.icd" },
+              @{ url = "https://zenodo.org/records/12618137/files/MINEs-StructureDB-vs1.msd"; name = "MINEs-StructureDB-vs1.msd" },
+              @{ url = "https://zenodo.org/records/12618137/files/MsfinderStructureDB-VS15.esd"; name = "MsfinderStructureDB-VS15.esd" },
+              @{ url = "https://zenodo.org/records/12618137/files/MSMS-DBs-vs1.etm"; name = "MSMS-DBs-vs1.etm" }
+            )
+            foreach ($u in $urls) {
+              try {
+                Invoke-WebRequest -Uri $u.url -OutFile (Join-Path $resDir $u.name) -TimeoutSec 120 -UseBasicParsing
+                Write-Host "Downloaded $($u.name)"
+              } catch {
+                Write-Warning "Failed to download $($u.name) from Zenodo: $($_.Exception.Message)"
+              }
+            }
+          }
+
+      - name: Upload MS-DIAL 5 GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MSDIAL5-GUI-zh-CN-win-x64
+          path: artifact
+          retention-days: 30
+
+  build-msfinder-gui:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout localization repo
+        uses: actions/checkout@v4
+        with:
+          path: l10n
+
+      - name: Resolve upstream ref
+        id: meta
+        shell: pwsh
+        run: |
+          $cfg = Get-Content l10n/upstream.json | ConvertFrom-Json
+          $ref = "${{ inputs.upstream_ref }}"
+          if ([string]::IsNullOrWhiteSpace($ref)) { $ref = $cfg.ref }
+          "repo=$($cfg.repository)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "ref=$ref" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Clone upstream MsdialWorkbench
+        shell: pwsh
+        run: |
+          git init upstream
+          git -C upstream remote add origin "${{ steps.meta.outputs.repo }}"
+          git -C upstream fetch --depth 1 origin "${{ steps.meta.outputs.ref }}"
+          git -C upstream checkout FETCH_HEAD
+          git -C upstream rev-parse HEAD
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Apply & validate zh-CN localization
+        shell: pwsh
+        run: |
+          python l10n/scripts/apply_l10n.py --source upstream --target msfinder-gui --stats
+          python l10n/scripts/validate_l10n.py --source upstream --target msfinder-gui
+
+      - name: Add local NuGet source
+        shell: pwsh
+        run: dotnet nuget add source "${{ github.workspace }}\upstream\Assemblies" --name MsdialWorkbenchAssemblies
+
+      - name: Publish MS-FINDER GUI (net472, win-x64)
+        shell: pwsh
+        run: |
+          $dl = if ("${{ inputs.download_libraries }}" -eq "false") { "false" } else { "true" }
+          dotnet restore upstream/src/MSFINDER/MSFINDER/MSFINDER.csproj `
+            /property:Configuration="Release vendor unsupported" `
+            /property:RestoreLockedMode=false `
+            /property:DownloadLibraries=false
+          dotnet publish upstream/src/MSFINDER/MSFINDER/MSFINDER.csproj `
+            --no-restore `
+            -p:DownloadLibraries=false `
+            -p:ErrorOnDuplicatePublishOutputFiles=false `
+            -p:RestoreLockedMode=false `
+            -o artifact `
+            --configuration "Release vendor unsupported" `
+            --framework net472
+          if (-not (Test-Path "artifact/CytoscapeLocal")) {
+            Copy-Item -Path "upstream/src/MSFINDER/MSFINDER/CytoscapeLocal" -Destination "artifact/CytoscapeLocal" -Recurse -Force
+          }
+          if (-not (Test-Path "artifact/Resources")) {
+            New-Item -ItemType Directory -Force -Path "artifact/Resources" | Out-Null
+          }
+          if (Test-Path "upstream/src/MSFINDER/MsfinderCommonStandard/Resources") {
+            Copy-Item -Path "upstream/src/MSFINDER/MsfinderCommonStandard/Resources/*" -Destination "artifact/Resources/" -Force
+          }
+          Copy-Item -Path upstream/LGPL.txt, upstream/THIRD-PARTY-LICENSE-README.md, l10n/README.md -Destination artifact -Force
+          if (-not (Test-Path "artifact/MSFINDER.exe")) {
+            throw "MSFINDER.exe not found in artifact!"
+          }
+          if ($dl -eq "true") {
+            Write-Host "Attempting to download MS-FINDER library DBs from Zenodo..."
+            $urls = @(
+              @{ url = "https://zenodo.org/records/12618137/files/InchikeyClassyfireDB-VS5.icd"; name = "InchikeyClassyfireDB-VS5.icd" },
+              @{ url = "https://zenodo.org/records/12618137/files/MINEs-StructureDB-vs1.msd"; name = "MINEs-StructureDB-vs1.msd" },
+              @{ url = "https://zenodo.org/records/12618137/files/MsfinderStructureDB-VS15.esd"; name = "MsfinderStructureDB-VS15.esd" },
+              @{ url = "https://zenodo.org/records/12618137/files/MSMS-DBs-vs1.etm"; name = "MSMS-DBs-vs1.etm" }
+            )
+            foreach ($u in $urls) {
+              try {
+                Invoke-WebRequest -Uri $u.url -OutFile (Join-Path "artifact/Resources" $u.name) -TimeoutSec 120 -UseBasicParsing
+                Write-Host "Downloaded $($u.name)"
+              } catch {
+                Write-Warning "Failed to download $($u.name) from Zenodo: $($_.Exception.Message)"
+              }
+            }
+          }
+
+      - name: Upload MS-FINDER GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MSFINDER-GUI-zh-CN-win-x64
+          path: artifact
+          retention-days: 30
+
+  build-msdial5-cli-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout localization repo
+        uses: actions/checkout@v4
+        with:
+          path: l10n
+
+      - name: Resolve upstream ref
+        id: meta
+        run: |
+          REF="${{ inputs.upstream_ref }}"
+          if [ -z "$REF" ]; then
+            REF="$(python3 -c 'import json; print(json.load(open("l10n/upstream.json"))["ref"])')"
+          fi
+          REPO="$(python3 -c 'import json; print(json.load(open("l10n/upstream.json"))["repository"])')"
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Clone upstream MsdialWorkbench
+        run: |
+          git init upstream
+          git -C upstream remote add origin "${{ steps.meta.outputs.repo }}"
+          git -C upstream fetch --depth 1 origin "${{ steps.meta.outputs.ref }}"
+          git -C upstream checkout FETCH_HEAD
+          git -C upstream rev-parse HEAD
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Apply & validate zh-CN localization
+        run: |
+          python3 l10n/scripts/apply_l10n.py --source upstream --target msdial-cli --stats
+          python3 l10n/scripts/validate_l10n.py --source upstream --target msdial-cli
+
+      - name: Publish MS-DIAL 5 CLI (net8, linux-x64)
+        run: |
+          dotnet nuget add source "${{ github.workspace }}/upstream/Assemblies" --name MsdialWorkbenchAssemblies
+          dotnet publish upstream/tests/MSDIAL5/MsdialCoreTestApp/MsdialCoreTestApp.csproj \
+            --configuration "Release vendor unsupported" \
+            --framework net8 \
+            --runtime linux-x64 \
+            --self-contained \
+            -p:DebugSymbols=false \
+            -p:DebugType=None \
+            -p:ErrorOnDuplicatePublishOutputFiles=false \
+            -p:DownloadLibraries=false \
+            -p:RestoreLockedMode=false \
+            -o artifact
+          cp upstream/LGPL.txt upstream/THIRD-PARTY-LICENSE-README.md l10n/README.md artifact/
+          chmod +x artifact/MSDIALCUI
+          ./artifact/MSDIALCUI --help
+          ./artifact/MSDIALCUI --version
+
+      - name: Upload MS-DIAL 5 Linux CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MSDIAL5-CLI-zh-CN-linux-x64
+          path: artifact
+          retention-days: 30
+
+  build-msfinder-cli-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout localization repo
+        uses: actions/checkout@v4
+        with:
+          path: l10n
+
+      - name: Resolve upstream ref
+        id: meta
+        run: |
+          REF="${{ inputs.upstream_ref }}"
+          if [ -z "$REF" ]; then
+            REF="$(python3 -c 'import json; print(json.load(open("l10n/upstream.json"))["ref"])')"
+          fi
+          REPO="$(python3 -c 'import json; print(json.load(open("l10n/upstream.json"))["repository"])')"
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Clone upstream MsdialWorkbench
+        run: |
+          git init upstream
+          git -C upstream remote add origin "${{ steps.meta.outputs.repo }}"
+          git -C upstream fetch --depth 1 origin "${{ steps.meta.outputs.ref }}"
+          git -C upstream checkout FETCH_HEAD
+          git -C upstream rev-parse HEAD
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Apply & validate zh-CN localization
+        run: |
+          python3 l10n/scripts/apply_l10n.py --source upstream --target msfinder-cli --stats
+          python3 l10n/scripts/validate_l10n.py --source upstream --target msfinder-cli
+
+      - name: Publish MS-FINDER CLI (net8.0, linux-x64)
+        run: |
+          dotnet nuget add source "${{ github.workspace }}/upstream/Assemblies" --name MsdialWorkbenchAssemblies
+          dotnet publish upstream/src/MSFINDER/MsfinderConsoleAppCore/MsfinderConsoleAppCore.csproj \
+            --configuration "Release vendor unsupported" \
+            --framework net8.0 \
+            --runtime linux-x64 \
+            --self-contained \
+            -p:DebugSymbols=false \
+            -p:DebugType=None \
+            -p:ErrorOnDuplicatePublishOutputFiles=false \
+            -p:DownloadLibraries=false \
+            -p:RestoreLockedMode=false \
+            -o artifact
+          cp upstream/LGPL.txt upstream/THIRD-PARTY-LICENSE-README.md l10n/README.md artifact/
+          chmod +x artifact/MsfinderConsoleApp
+          ./artifact/MsfinderConsoleApp || true
+
+      - name: Upload MS-FINDER Linux CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MSFINDER-CLI-zh-CN-linux-x64
+          path: artifact
+          retention-days: 30
