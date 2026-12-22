@@ -52,7 +52,18 @@ python3 scripts/validate_l10n.py --source upstream --target all
 
 ## 在 Linux 上运行
 
-### 1. 原生 Linux 命令行版（推荐用于批处理）
+### 0. 轻量级中文网页命令工作台（推荐）
+
+只需填表单与点选路径，网页端会自动 1:1 转换为精确的 `MSDIALCUI` / `MsfinderConsoleApp` CLI 命令（含可视化 `method.txt` / `MSFINDER.INI` 编辑器），支持**一键复制命令**、**导出 `.sh` 脚本**、**方法校验 (`validate`)** 以及**直接运行并实时流式查看终端输出**：
+
+```bash
+python3 webui/app.py
+# 默认监听 http://127.0.0.1:8765（可通过 PORT=8766 修改端口）
+```
+
+> 依赖极简：仅需 `flask` 与 Python 标准库，监听本地回环地址 `127.0.0.1`，且仅允许调用配置中的 `MSDIALCUI` / `MsfinderConsoleApp`（无 `shell=True`）。
+
+### 1. 原生 Linux 命令行版（直接运行）
 
 ```bash
 chmod +x ./MSDIALCUI ./MsfinderConsoleApp
