@@ -3,6 +3,7 @@ name: Build zh-CN (MS-DIAL 5 & MS-FINDER)
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   workflow_dispatch:
     inputs:
       upstream_ref:
@@ -16,7 +17,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -344,3 +345,51 @@ jobs:
           name: MSFINDER-CLI-zh-CN-linux-x64
           path: artifact
           retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-msdial5-gui
+      - build-msfinder-gui
+      - build-msdial5-cli-linux
+      - build-msfinder-cli-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Pack release zip archives
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          TAG="${GITHUB_REF_NAME}"
+          for name in \
+            MSDIAL5-GUI-zh-CN-win-x64 \
+            MSFINDER-GUI-zh-CN-win-x64 \
+            MSDIAL5-CLI-zh-CN-linux-x64 \
+            MSFINDER-CLI-zh-CN-linux-x64; do
+            echo "Packing ${name}-${TAG}.zip ..."
+            (cd "dist/${name}" && zip -rq "../../out/${name}-${TAG}.zip" .)
+          done
+          sha256sum out/*.zip > out/SHA256SUMS.txt
+          ls -lh out/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "MS-DIAL 5 & MS-FINDER 简体中文版 ${GITHUB_REF_NAME}"
+          generate_release_notes: true
+          body: |
+            基于上游 [`systemsomicslab/MsdialWorkbench`](https://github.com/systemsomicslab/MsdialWorkbench) 应用全量简体中文汉化补丁自动构建（含 4 个成品包与 `SHA256SUMS.txt`）：
+
+            - `MSDIAL5-GUI-zh-CN-win-x64-*.zip`：MS-DIAL 5 桌面 GUI（Windows `.NET Framework 4.8` / Linux Wine）
+            - `MSFINDER-GUI-zh-CN-win-x64-*.zip`：MS-FINDER 桌面 GUI（Windows `.NET Framework 4.7.2` / Linux Wine，含 `CytoscapeLocal/`）
+            - `MSDIAL5-CLI-zh-CN-linux-x64-*.zip`：MS-DIAL 5 原生 Linux `.NET 8` 命令行版（`MSDIALCUI`）
+            - `MSFINDER-CLI-zh-CN-linux-x64-*.zip`：MS-FINDER 原生 Linux `.NET 8` 命令行版（`MsfinderConsoleApp`）
+
+            > **提示**：各压缩包均已附带上游 `LGPL.txt` 与 `THIRD-PARTY-LICENSE-README.md`。实际处理质谱数据时，请尽量将原始数据、方法文件、谱库和输出目录放在纯英文路径下。
+          files: |
+            out/*.zip
+            out/SHA256SUMS.txt
