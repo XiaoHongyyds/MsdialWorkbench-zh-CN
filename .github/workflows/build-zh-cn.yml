@@ -379,7 +379,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "MS-DIAL 5 & MS-FINDER 简体中文版 ${GITHUB_REF_NAME}"
+          name: "MS-DIAL 5 & MS-FINDER 简体中文版 ${{ github.ref_name }}"
           generate_release_notes: true
           body: |
             基于上游 [`systemsomicslab/MsdialWorkbench`](https://github.com/systemsomicslab/MsdialWorkbench) 应用全量简体中文汉化补丁自动构建（含 4 个成品包与 `SHA256SUMS.txt`）：
